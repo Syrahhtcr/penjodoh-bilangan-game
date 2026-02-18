@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Permainan Penjodoh Bilangan: Cabaran Senget Kepala</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3"></script>
+    <style>
+        :root {
+            --primary: #4cc9f0;
+            --secondary: #4361ee;
+            --correct: #2ecc71;
+            --wrong: #e74c3c;
+            --accent: #f1c40f;
+            --bg: #f8f9fa;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #a2d2ff;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow-x: hidden;
+            color: #2b2d42;
+        }
+
+        /* --- UI Screens --- */
+        .screen {
+            display: none;
+            width: 90%;
+            max-width: 800px;
+            background: white;
+            margin: 20px;
+            padding: 30px;
+            border-radius: 30px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+            text-align: center;
+            border: 6px solid var(--primary);
+        }
+
+        .active { display: block; }
+
+        h1 { color: var(--secondary); font-size: 2.5rem; margin-top: 0; }
+        
+        /* --- Setup Mode --- */
+        .mode-container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-top: 30px;
+        }
+
+        .mode-btn {
+            padding: 20px;
+            border: 3px solid #ddd;
+            border-radius: 20px;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+
+        .mode-btn:hover { border-color: var(--primary); background: #f0faff; }
+        .mode-btn h3 { margin: 5px 0; color: var(--secondary); }
+
+        /* --- Loader --- */
+        #loader-bar {
+            width: 100%;
+            height: 20px;
+            background: #eee;
+            border-radius: 10px;
+            margin: 20px 0;
+            overflow: hidden;
+        }
+
+        #loader-fill {
+            width: 0%;
+            height: 100%;
+            background: var(--primary);
+            transition: width 0.3s;
+        }
+
+        /* --- Camera & Detection --- */
+        #camera-wrapper {
+            position: relative;
+            width: 320px;
+            height: 240px;
+            margin: 0 auto;
+            border-radius: 20px;
+            border: 5px solid var(--secondary);
+            overflow: hidden;
+            background: #000;
+        }
+
+        video { transform: scaleX(-1); width: 100%; height: 100%; object-fit: cover; }
+        #canvas-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            transform: scaleX(-1);
+        }
+
+        /* --- Game UI --- */
+        #progress-container {
+            display: flex;
+            justify-content: space-between;
+            font-weight: bold;
+            font-size: 1.2rem;
+            margin-bottom: 10px;
+        }
+
+        #sentence-card {
+            background: #eef2f3;
+            padding: 25px;
+            border-radius: 20px;
+            font-size: 1.8rem;
+            font-weight: bold;
+            margin: 20px 0;
+            min-height: 100px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-bottom: 5px solid #ccc;
+        }
+
+        .tilt-indicator {
+            display: flex;
+            justify-content: space-between;
+            margin: 10px 0;
+        }
+
+        .label {
+            padding: 10px 20px;
+            border-radius: 10px;
+            font-weight: bold;
+            color: white;
+            opacity: 0.3;
+            transition: 0.2s;
+        }
+
+        .label-left { background: var(--wrong); }
+        .label-right { background: var(--correct); }
+        .label.active-tilt { opacity: 1; transform: scale(1.1); }
+
+        /* --- Animations --- */
+        @keyframes pop { 0% {transform: scale(1);} 50% {transform: scale(1.1);} 100% {transform: scale(1);} }
+        .correct-ans { background: #d4edda !important; border-color: var(--correct) !important; animation: pop 0.5s; }
+        .wrong-ans { background: #f8d7da !important; border-color: var(--wrong) !important; animation: shake 0.4s; }
+        
+        @keyframes shake {
+            0%, 100% {transform: translateX(0);}
+            25% {transform: translateX(-10px);}
+            75% {transform: translateX(10px);}
+        }
+
+        /* --- Teacher Panel --- */
+        #teacher-toggle { position: fixed; bottom: 10px; right: 10px; cursor: pointer; opacity: 0.1; }
+        #teacher-panel {
+            display: none;
+            position: fixed;
+            top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: white; padding: 20px; border: 3px solid #333;
+            z-index: 1000; border-radius: 15px; width: 300px;
+        }
+
+        .btn {
+            background: var(--accent);
+            border: none;
+            padding: 15px 30px;
+            border-radius: 50px;
+            font-weight: bold;
+            font-size: 1.2rem;
+            cursor: pointer;
+            box-shadow: 0 5px #d4ac0d;
+            margin-top: 10px;
+        }
+        .btn:active { transform: translateY(3px); box-shadow: 0 2px #d4ac0d; }
+
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="screen-start" class="screen active">
+        <h1>🇲🇾 Penjodoh Bilangan</h1>
+        <p>Sengetkan kepala untuk memilih jawapan!</p>
+        <div class="mode-container">
+            <div class="mode-btn" onclick="startLoading('fast')">
+                <h3>⚡ Mod Laju</h3>
+                <small>Komputer Sekolah / Laptop Lama</small>
+            </div>
+            <div class="mode-btn" onclick="startLoading('high')">
+                <h3>🎯 Mod Tepat</h3>
+                <small>Peranti Moden / Grafik Tinggi</small>
+            </div>
+        </div>
+    </div>
+
+    <div id="screen-loading" class="screen">
+        <h2>Sila Tunggu...</h2>
+        <p id="load-msg">Memuatkan model AI</p>
+        <div id="loader-bar"><div id="loader-fill"></div></div>
+    </div>
+
+    <div id="screen-game" class="screen">
+        <div id="progress-container">
+            <span>Soalan: <span id="q-idx">1</span>/15</span>
+            <span>Skor: <span id="score">0</span></span>
+        </div>
+
+        <div id="camera-wrapper">
+            <video id="video" autoplay playsinline></video>
+            <canvas id="canvas-overlay"></canvas>
+        </div>
+
+        <div class="tilt-indicator">
+            <div id="ind-left" class="label label-left">⬅ SENGET KIRI (SALAH)</div>
+            <div id="ind-right" class="label label-right">(BETUL) SENGET KANAN ➡</div>
+        </div>
+
+        <div id="sentence-card">Memuatkan...</div>
+        
+        <p id="feedback-msg" style="font-weight: bold; height: 1.5em;"></p>
+        
+        <button id="btn-next" class="btn hidden" onclick="loadQuestion()">SOALAN SETERUSNYA</button>
+    </div>
+
+    <div id="screen-result" class="screen">
+        <h1>Tamat Permainan!</h1>
+        <p style="font-size: 1.5rem;">Markah Anda:</p>
+        <h2 style="font-size: 4rem; color: var(--secondary); margin: 10px 0;"><span id="final-score">0</span> / 15</h2>
+        <p id="encouragement"></p>
+        <button class="btn" onclick="location.reload()">MAIN LAGI</button>
+    </div>
+
+    <div id="teacher-toggle" onclick="toggleTeacher()">⚙️</div>
+    <div id="teacher-panel">
+        <h3>Menu Guru</h3>
+        <label>Sensitiviti (Darjah):</label>
+        <input type="range" id="sens-slider" min="5" max="30" value="15" onchange="updateSens(this.value)">
+        <span id="sens-val">15°</span>
+        <br><br>
+        <button onclick="shuffleQuestions()">Rawak Soalan</button>
+        <br><br>
+        <button onclick="toggleTeacher()">Tutup</button>
+    </div>
+
+    <script>
+        /** * TEACHER SECTION: S ialah ayat, A ialah jawapan (true=BETUL, false=SALAH)
+         */
+        let questions = [
+            { s: "Ayah membeli dua **bilah** payung.", a: false }, // sekaki
+            { s: "Terdapat se**batang** sungai di belakang rumah.", a: true },
+            { s: "Adik makan dua **ulas** durian.", a: true },
+            { s: "Abang memakai se**buah** jam tangan.", a: false }, // seutas
+            { s: "Ibu memotong bawang menggunakan se**bilah** pisau.", a: true },
+            { s: "Tiga **ekor** burung hinggap di dahan.", a: true },
+            { s: "Dua **orang** askar sedang berkawal.", a: true },
+            { s: "Ali membawa se**keping** buku cerita.", a: false }, // sebuah
+            { s: "Kakak membeli se**bentuk** cincin emas.", a: true },
+            { s: "Terdapat se**buah** kereta di garaj.", a: true },
+            { s: "Emak memetik se**untum** bunga mawar.", a: true },
+            { s: "Lima **biji** telur telah pecah.", a: true },
+            { s: "Siti menulis menggunakan se**bilah** pensel.", a: false }, // sebatang
+            { s: "Encik Lim ada se**bidang** tanah.", a: true },
+            { s: "Tiga **buah** telefon bimbit itu rosak.", a: true }
+        ];
+
+        let currentIdx = 0;
+        let score = 0;
+        let isLocked = true;
+        let tiltThreshold = 15;
+        let faceLandmarker;
+        let video = document.getElementById('video');
+        let canvas = document.getElementById('canvas-overlay');
+        let ctx = canvas.getContext('2d');
+        
+        // Sound SFX
+        const sfxCorrect = new Audio('https://assets.mixkit.co/active_storage/sfx/2000/2000-preview.mp3');
+        const sfxWrong = new Audio('https://assets.mixkit.co/active_storage/sfx/2003/2003-preview.mp3');
+
+        // Camera Logic
+        async function startLoading(mode) {
+            document.getElementById('screen-start').classList.remove('active');
+            document.getElementById('screen-loading').classList.add('active');
+            
+            updateProgress(20, "Memuatkan AI...");
+            const vision = await mediapipe.tasks.vision;
+            const filesetResolver = await vision.FilesetResolver.forVisionTasks(
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
+            );
+            
+            faceLandmarker = await vision.FaceLandmarker.createFromOptions(filesetResolver, {
+                baseOptions: {
+                    modelAssetPath: `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`,
+                    delegate: mode === 'fast' ? "CPU" : "GPU"
+                },
+                runningMode: "VIDEO", numFaces: 1
+            });
+
+            updateProgress(60, "Membuka Kamera...");
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: mode === 'fast' ? 320 : 640, height: mode === 'fast' ? 240 : 480 }
+                });
+                video.srcObject = stream;
+                video.onloadedmetadata = () => {
+                    updateProgress(100, "Sedia!");
+                    setTimeout(() => startGame(), 500);
+                };
+            } catch (err) {
+                alert("Kamera disekat! Sila benarkan akses kamera.");
+                location.reload();
+            }
+        }
+
+        function updateProgress(val, msg) {
+            document.getElementById('loader-fill').style.width = val + "%";
+            document.getElementById('load-msg').innerText = msg;
+        }
+
+        function startGame() {
+            document.getElementById('screen-loading').classList.remove('active');
+            document.getElementById('screen-game').classList.add('active');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            loadQuestion();
+            detectTilt();
+        }
+
+        function loadQuestion() {
+            if (currentIdx >= questions.length) {
+                endGame();
+                return;
+            }
+            isLocked = false;
+            document.getElementById('btn-next').classList.add('hidden');
+            document.getElementById('feedback-msg').innerText = "";
+            const card = document.getElementById('sentence-card');
+            card.className = "";
+            card.innerHTML = questions[currentIdx].s.replace(/\*\*(.*?)\*\*/g, '<span style="color:var(--secondary)">$1</span>');
+            document.getElementById('q-idx').innerText = currentIdx + 1;
+        }
+
+        /**
+         * LOGIK PENGESANAN SENGET KEPALA
+         */
+        function detectTilt() {
+            if (!faceLandmarker) return;
+
+            const results = faceLandmarker.detectForVideo(video, performance.now());
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (results.faceLandmarks && results.faceLandmarks.length > 0) {
+                const landmarks = results.faceLandmarks[0];
+                
+                // Guna mata sebagai titik rujukan (Index 33 & 263)
+                const leftEye = landmarks[33];
+                const rightEye = landmarks[263];
+                
+                const dy = rightEye.y - leftEye.y;
+                const dx = rightEye.x - leftEye.x;
+                const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+
+                // Kemaskini Indikator Visual
+                document.getElementById('ind-left').classList.toggle('active-tilt', angle < -tiltThreshold);
+                document.getElementById('ind-right').classList.toggle('active-tilt', angle > tiltThreshold);
+
+                if (!isLocked) {
+                    if (angle > tiltThreshold) checkAnswer(true); // SENGET KANAN = BETUL
+                    else if (angle < -tiltThreshold) checkAnswer(false); // SENGET KIRI = SALAH
+                }
+            }
+            requestAnimationFrame(detectTilt);
+        }
+
+        function checkAnswer(userAns) {
+            isLocked = true;
+            const correct = questions[currentIdx].a;
+            const card = document.getElementById('sentence-card');
+            const feedback = document.getElementById('feedback-msg');
+
+            if (userAns === correct) {
+                score++;
+                document.getElementById('score').innerText = score;
+                card.classList.add('correct-ans');
+                feedback.innerText = "SYABAS! BETUL! ✅";
+                feedback.style.color = "var(--correct)";
+                sfxCorrect.play();
+            } else {
+                card.classList.add('wrong-ans');
+                feedback.innerText = "ADUHAJ! SALAH... ❌";
+                feedback.style.color = "var(--wrong)";
+                sfxWrong.play();
+            }
+
+            currentIdx++;
+            setTimeout(() => {
+                document.getElementById('btn-next').classList.remove('hidden');
+            }, 1000);
+        }
+
+        function endGame() {
+            document.getElementById('screen-game').classList.remove('active');
+            document.getElementById('screen-result').classList.add('active');
+            document.getElementById('final-score').innerText = score;
+            
+            let msg = "Teruskan usaha!";
+            if (score > 12) msg = "Hebat! Kamu pakar Penjodoh Bilangan! 🏆";
+            else if (score > 8) msg = "Bagus! Sikit lagi nak mahir! 🌟";
+            
+            document.getElementById('encouragement').innerText = msg;
+        }
+
+        // Teacher Panel Helpers
+        function toggleTeacher() {
+            const p = document.getElementById('teacher-panel');
+            p.style.display = p.style.display === 'block' ? 'none' : 'block';
+        }
+
+        function updateSens(val) {
+            tiltThreshold = parseInt(val);
+            document.getElementById('sens-val').innerText = val + "°";
+        }
+
+        function shuffleQuestions() {
+            questions.sort(() => Math.random() - 0.5);
+            alert("Soalan telah diderajatkan!");
+            location.reload();
+        }
+    </script>
+</body>
+</html>
